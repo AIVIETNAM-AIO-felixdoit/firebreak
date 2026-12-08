@@ -129,5 +129,9 @@ export const setPin = async (postId: string, commentId: string) => redis.set(k.p
 export const claimPosted = async (day: string): Promise<boolean> =>
   Boolean(await redis.set(k.posted(day), '1', { nx: true }));
 
+/** True only the first time an app upgrade posts for this day. */
+export const claimUpgradePost = async (day: string): Promise<boolean> =>
+  Boolean(await redis.set(`fb:upgrade-post:${day}`, '1', { nx: true }));
+
 export const setPostOf = async (day: string, postId: string) => redis.set(k.postOf(day), postId);
 export const getPostOf = async (day: string) => redis.get(k.postOf(day));
