@@ -1,73 +1,142 @@
-# Common Ground
+<p align="center"><img src="docs/banner.jpg" alt="Firebreak: a wildfire puzzle for Reddit" width="100%"></p>
 
-**Five pictures a day. One rule: tap where you think everyone else will.**
+# Firebreak
 
-Common Ground is a daily game for Reddit, built on Devvit Web. You don't win by being right. You win by thinking like the crowd. After every tap, the community's heatmap blooms over the picture and you see how many people stood on the same spot as you.
+**A daily wildfire puzzle that lives inside a subreddit: read the wind, cut six trees, and save the village before the fire gets there.**
+
+[![Devvit app](https://img.shields.io/badge/Devvit-app-FF4500?logo=reddit&logoColor=white)](https://developers.reddit.com/apps/crowdtap-daily)
+[![Play on Reddit](https://img.shields.io/badge/play-r%2FCrowdTapDaily-FF4500?logo=reddit&logoColor=white)](https://www.reddit.com/r/CrowdTapDaily)
+[![Video](https://img.shields.io/badge/video-YouTube-red?logo=youtube&logoColor=white)](VIDEO_LINK)
+![Devvit Web](https://img.shields.io/badge/Devvit%20Web-React%2019%20%2B%20Hono-1b1512)
+[![License](https://img.shields.io/badge/license-BSD--3--Clause-blue)](LICENSE)
+
+- 🔥 **[Today's fire on r/CrowdTapDaily](https://www.reddit.com/r/CrowdTapDaily)**: a new post every day at 00:00 UTC, plays inside the post
+- 🧩 **[App listing](https://developers.reddit.com/apps/crowdtap-daily)**: the Devvit app (its slug is still `crowdtap-daily` from my first idea)
+- 🎬 **[Demo video](VIDEO_LINK)**: under one minute
+- 🏆 Built during **[Reddit's Game of the Day Hackathon](https://redditgameofday2026.devpost.com)** (Devpost, December 2026). All code was written during the hackathon.
+
+## The idea
+
+Daily puzzles on Reddit are mostly word games. I wanted a daily game where you can see your plan play out. A word game shows you green letters at the end. Here you watch a fire roll through a valley and either stop at your line or jump over it.
+
+Firebreak is small enough to finish on a coffee break (three tries of about 20 seconds each). The daily valley is also different enough that the comment thread has something to argue about: "why did you cut there?"
 
 ## How to play
 
-1. Open today's post and tap **Play today**.
-2. Each scene asks one small thing: *Pick a door. Pick a star. Bury the treasure. Which window is yours?*
-3. Don't pick your favorite. Tap where you think **most people** will tap, then **Lock it in**.
-4. The crowd's heatmap appears. Your score for the scene is the share of other players who tapped within reach of your spot.
-5. After five scenes you get a result card: your title for the day (*Hivemind, Crowd Reader, Free Spirit, Lone Wolf*), an emoji row, your rank and your streak.
+1. Every day the subreddit gets a new **Firebreak #N** post with a 12×12 valley: trees, grass, a river, rocks, and a small village.
+2. A line of five burning trees sits on the upwind edge. The wind badge tells you which way it blows.
+3. Tap up to **6 trees** to cut them. A stump is a firebreak.
+4. Tap **Light the fire**. Fire spreads to every touching tree or house, one step at a time. The wind also throws embers **two tiles** downwind, so a single row of stumps across the wind gets jumped.
+5. Your score is how much of the valley survived. A house is worth 10 trees.
+6. You get **3 tries** a day and your best one counts. Each try starts from your last plan, so you can move one stump and try again.
 
-A full run takes about two minutes.
+Grass, water and rock never burn. Stars and your title for the day (Smoke Eater, Ranger, Fire Warden, Fire Chief) are measured against **par**, the score of a solver's plan for that day's valley.
 
-### Scores keep moving
+## What's in it
 
-Every new player changes the map, so your score is live. Come back in the evening and you may have climbed or slipped. If you're the first player of the day, you get the ⭐ Trailblazer badge and your tap becomes the target for everyone after you.
+| | |
+|---|---|
+| 🗺️ Daily valley | Generated from the date, so everyone gets the same fire. Checked by a solver before it ships (see Daily content). |
+| 🔥 Live burn | The fire is simulated step by step and animated: flames, ash, embers flying downwind, house counter, crackle sounds. |
+| 🪓 Three tries | Your stumps stay put between tries, so trying again means adjusting the plan you just watched fail. |
+| ⭐ Par, stars, title | Your score next to the solver's, with a title for the day. |
+| 🟣 Where everyone cut | The results screen flips to a heatmap of every player's cuts for today's valley. |
+| 💬 Share to comments | Posts your result line under the pinned results thread, from your own account. |
+| 🏷️ Flair | "Wear my flair" sets your subreddit flair, for example `Fire Chief · 🔥5`. |
+| 🔥 Streaks and leaderboard | Daily streak, best streak, today's rank and top players. |
+| 🔁 Runs itself | A scheduler posts the new fire, pins the results thread, and closes yesterday's thread with the final top three. |
 
-### Scene tiers
+<p align="center">
+  <img src="docs/gallery/02-plan.jpg" width="49%" alt="Planning cuts">
+  <img src="docs/gallery/03-burn.jpg" width="49%" alt="The burn">
+</p>
+<p align="center">
+  <img src="docs/gallery/04-results.jpg" width="49%" alt="Results and community heatmap">
+  <img src="docs/gallery/05-daily.jpg" width="49%" alt="Six different days">
+</p>
 
-| Emoji | Tier | Share of the crowd near your tap |
-|---|---|---|
-| 🟪 | Hivemind | 40% or more |
-| 🟧 | In the crowd | 20–39% |
-| 🟨 | On the edge | 8–19% |
-| ⬜ | Lone wolf | under 8% |
-| ⭐ | Trailblazer | nobody else has played yet |
+## How it matches the judging criteria
 
-## Made for Reddit
+### Delightful UX
+- The first time you open it, a four-line card explains fire, wind, safe tiles and the six cuts. After that it stays out of the way (the `?` button brings it back).
+- Every tap gives feedback: chop sound and haptic on a cut, a shake and buzz on a tile you can't cut, a toast when you run out of axes.
+- The burn is the payoff. You watch the fire find the gap you missed.
+- A sentence under the header tells you which edge the fire starts from, so you never have to work out the wind arrow yourself.
 
-- **Async by design.** Nobody has to be online at the same time. The crowd builds up over the day.
-- **Results thread.** Every daily post gets a pinned results comment. **Share to comments** posts your emoji row as a reply from your account, so the discussion starts with everyone's results: *why did everyone pick the purple door?*
-- **Streak flair.** **Wear my flair** sets your subreddit flair to your title and current streak, e.g. `Hivemind · 🔥5`.
-- **Daily leaderboard and streaks**, stored per community.
-- **A new post every day.** A scheduled job posts the new puzzle at 00:00 UTC, with its pinned results comment. Older posts stay playable as an archive.
+### Polish
+- Everything on screen is drawn in code: tiles are SVG, sounds are synthesized with the Web Audio API. There are no image or audio files to load.
+- Works with mouse and touch, respects `prefers-reduced-motion`, has a mute button, and the feed card (`splash.html`) is a separate small entry point so the feed stays fast.
+- Logged-out players can still play. Their runs are scored locally and on the server, but they are not saved.
 
-## Daily content
+### Reddit-y
+- One post per day, one pinned results thread per post, and the thread is where people compare plans.
+- Share posts your line as you: `Firebreak #9 — 🏠🏠🏠🏠🏠🔥 — saved 81% of the valley ⭐⭐ (Fire Warden) · 🔥4-day streak`.
+- Flair turns your daily title into something people see next to your name in the sub.
+- "Where everyone cut" shows the community's answer, so you learn from the crowd, not from a spoiler.
 
-Every day draws five scenes from a pool of eleven hand-made scene generators: doors, night sky, cinema seats, treasure island, numbers, cake, apartment windows, a blank page, a clock, shapes and a park bench. Each generator is seeded by the date, so the layout changes every day (how many doors, where the stars and the moon sit, which seats are taken, the shape of the island) while staying the same for everyone on that day. All art is drawn in code as SVG; there are no outside images.
+### Daily content
+- `dailyValley(day)` in [src/shared/fire.ts](src/shared/fire.ts) seeds a random generator with the date and builds the valley: wind direction, clearings, a river across the wind with fords, rocks, a village near the downwind edge, a fire line on the upwind edge.
+- Before a valley is used, the generator rejects it unless:
+  - with no cuts, the fire takes at least two thirds of the houses (the village is really in danger),
+  - the solver's six cuts save at least 60% of the houses (it can be saved),
+  - the cuts are worth at least 25 points (the puzzle matters).
+- Par over 60 days ranges from 27% to 96%, so some days are easy and some are brutal.
 
-## For moderators
+## How it works
 
-- Installing the app posts today's puzzle automatically.
-- New posts appear every day at 00:00 UTC.
-- Subreddit menu → **Post today's Common Ground** creates today's post by hand if you need one.
-
-## Tech
-
-- Devvit Web (Interactive Posts), React 19, Vite, Tailwind CSS 4.
-- Server: Hono on Devvit's serverless runtime. Redis stores taps as heat bins (25 × 25 grid), streaks, leaderboards and the results comment id.
-- Reddit API: custom posts, pinned app comment, user comments (`runAs: 'USER'`), user flair.
-- Scheduler: `daily-post` cron task in `devvit.json`.
-
+```mermaid
+flowchart LR
+  Cron["Scheduler 00:00 UTC<br/>devvit.json"] --> Post["createPost()<br/>server/core/post.ts"]
+  Post --> Pin["Pinned results comment<br/>+ close yesterday's thread"]
+  Feed["Feed card<br/>client/splash.tsx"] -->|requestExpandedMode| Game["Game<br/>client/game.tsx"]
+  Game -->|POST /api/run| API["Hono routes<br/>server/routes/api.ts"]
+  API --> Sim["simulate() + outcome()<br/>shared/fire.ts"]
+  API --> Redis[(Redis: runs, streaks,<br/>leaderboard, cut heatmap)]
+  Game -->|POST /api/share| Pin
 ```
-src/client   splash (inline feed view), game (expanded view), SVG scenes, heatmap board
-src/server   API routes, daily post job, Redis storage
-src/shared   scoring rules and API types shared by both sides
-```
 
-### Run it yourself
+- **Shared simulation.** [src/shared/fire.ts](src/shared/fire.ts) runs in both the client (for the animation) and the server (for the score). The server never trusts the client's score. It reruns the plan itself after `cleanPlan()` checks it: at most 6 cuts, trees only, no burning trees.
+- **Storage** ([src/server/core/store.ts](src/server/core/store.ts)): one hash per player per day for the 3 tries, a sorted set for the leaderboard, a hash counting how many players cut each tile, streak records, and the post/pin ids for each day.
+- **Reddit APIs:** `submitCustomPost` with post data `{ day }`, an app comment made sticky with `distinguish(true)`, user comments with `runAs: 'USER'`, and `setUserFlair`.
+- **Entry points:** `splash.html` (inline in the feed) and `game.html` (expanded view), both set up in [devvit.json](devvit.json) with the scheduler, the "Post today's Firebreak" mod menu item and the install trigger.
+
+## Run it yourself
+
+Needs Node 22+ and a Reddit account with [Devvit](https://developers.reddit.com) access.
 
 ```bash
 npm install
-npx devvit login
-npm run dev      # devvit playtest on your test subreddit
-npm run deploy   # type-check, lint and upload
+npm run login          # devvit login
+npm run dev            # devvit playtest on your test subreddit
+npm run test:types     # TypeScript project build
+npm run lint
+npm run test:unit      # simulation tests
+npx devvit upload      # upload a new version
 ```
 
-## License
+There is no `.env`. Devvit provides Redis and the Reddit API at runtime. After installing on a subreddit, a moderator can use the subreddit menu item **Post today's Firebreak** to post right away instead of waiting for 00:00 UTC.
 
-BSD-3-Clause
+## Tests
+
+`tests/fire.test.ts` runs with Node's built-in test runner:
+
+| Test | What it checks |
+|---|---|
+| Same date, same valley | The generator is deterministic and tomorrow is different |
+| 90 days are fair | For every day from Dec 1, 2026 to Feb 28, 2027: the village is threatened, par saves at least 60% of houses, cuts matter by at least 25 points, par uses at most 6 cuts |
+| Stumps never burn | Fire only ever reaches trees and houses |
+| Bad plans rejected | Non-arrays, more than 6 cuts, burning trees and houses are refused by `cleanPlan` |
+| Stars | Star thresholds relative to par |
+
+All 5 pass (`npm run test:unit`).
+
+## Limits
+
+- The app slug is `crowdtap-daily` and the subreddit is r/CrowdTapDaily, both left over from my first idea. Renaming would mean a new app and a new subreddit, so I kept them for the hackathon.
+- Par comes from a greedy solver with one improvement pass, not an exhaustive search. A sharp player can sometimes beat par, which is fine, but it means "par" is "very good", not "perfect".
+- The leaderboard only ranks logged-in players. Logged-out runs are scored but not stored.
+- I tested in desktop Chrome and in a 390 px phone-sized window. I haven't tested in the official Reddit iOS or Android apps yet.
+
+## Credits and license
+
+Built on Reddit's Devvit Web template (React, Vite, Tailwind, Hono). No third-party art, fonts or sounds. Everything visual and audible is generated in code. Licensed under BSD-3-Clause, see [LICENSE](LICENSE).
