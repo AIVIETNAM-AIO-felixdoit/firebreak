@@ -7,6 +7,7 @@
 [![Devvit app](https://img.shields.io/badge/Devvit-app-FF4500?logo=reddit&logoColor=white)](https://developers.reddit.com/apps/crowdtap-daily)
 [![Play on Reddit](https://img.shields.io/badge/play-r%2FCrowdTapDaily-FF4500?logo=reddit&logoColor=white)](https://www.reddit.com/r/CrowdTapDaily)
 [![Video](https://img.shields.io/badge/video-YouTube-red?logo=youtube&logoColor=white)](https://youtu.be/PTvIyGUpudk)
+[![Devpost](https://img.shields.io/badge/Devpost-Firebreak-003E54?logo=devpost&logoColor=white)](https://devpost.com/software/firebreak-x13bvh)
 ![Devvit Web](https://img.shields.io/badge/Devvit%20Web-React%2019%20%2B%20Hono-1b1512)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue)](LICENSE)
 
@@ -14,6 +15,7 @@
 - 🌲 **[r/CrowdTapDaily](https://www.reddit.com/r/CrowdTapDaily)**: a new fire is posted every day at 00:00 UTC
 - 🧩 **[App listing](https://developers.reddit.com/apps/crowdtap-daily)**: the Devvit app (its slug is still `crowdtap-daily` from my first idea)
 - 🎬 **[Demo video](https://youtu.be/PTvIyGUpudk)**: under one minute
+- 📝 **[Devpost page](https://devpost.com/software/firebreak-x13bvh)**: the hackathon submission
 - 🏆 Built during **[Reddit's Game of the Day Hackathon](https://redditgameofday2026.devpost.com)** (Devpost, December 2026). All code was written during the hackathon.
 
 ## The idea
