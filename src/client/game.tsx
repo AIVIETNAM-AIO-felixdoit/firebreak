@@ -1,51 +1,46 @@
 import './index.css';
 
-import { StrictMode, useEffect, useMemo, useState, type MouseEvent } from 'react';
+import {
+  StrictMode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+} from 'react';
 import { createRoot } from 'react-dom/client';
 import { canRunAsUser, exitExpandedMode, showToast } from '@devvit/web/client';
 import {
-  SCENES_PER_DAY,
-  dailyTitle,
-  modeFor,
+  ATTEMPTS,
+  HOUSE,
+  TRENCHES,
+  dailyValley,
+  diggable,
+  outcome,
+  rankTitle,
+  simulate,
+  stars,
+  type Burn,
+} from '../shared/fire';
+import {
   prettyDate,
-  shareText,
-  tierOf,
-  type HeatBin,
   type ResultsResponse,
+  type Run,
   type StateResponse,
-  type Tap,
 } from '../shared/game';
-import { scenesFor } from './scenes';
-import { Board } from './Board';
-import { getResults, getState, sendTap, share, wearFlair } from './api';
+import { ValleyMap, WindBadge, type CellFx } from './Valley';
+import { getResults, getState, sendRun, share, wearFlair } from './api';
 import { isMuted, setMuted, sfx } from './sfx';
 
-const HINT_KEY = 'cg:hint-seen';
-
-type Reveal = { heat: HeatBin[]; pct: number; pts: number; others: number };
-
-/** Counts from 0 up to `to` after a short delay. */
-const CountUp = ({ to, delay = 450 }: { to: number; delay?: number }) => {
-  const [v, setV] = useState(0);
-  useEffect(() => {
-    let raf = 0;
-    const t0 = performance.now() + delay;
-    const step = (now: number) => {
-      const p = Math.min(1, Math.max(0, (now - t0) / 700));
-      setV(Math.round(to * (1 - Math.pow(1 - p, 3))));
-      if (p < 1) raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [to, delay]);
-  return <>{v}</>;
-};
+const COACH_KEY = 'fb:coach-seen';
+const UPWIND = { E: 'west', W: 'east', S: 'north', N: 'south' } as const;
+const TICK_MS = 230;
 
 const MuteButton = () => {
   const [muted, setM] = useState(isMuted);
   return (
     <button
-      className="mute"
+      className="icon-btn"
       aria-label={muted ? 'Turn sound on' : 'Turn sound off'}
       onClick={() => {
         setMuted(!muted);
@@ -57,172 +52,340 @@ const MuteButton = () => {
   );
 };
 
-const Dots = ({ at, done }: { at: number; done: number }) => (
-  <div className="flex gap-1.5" aria-label={`Scene ${at + 1} of ${SCENES_PER_DAY}`}>
-    {Array.from({ length: SCENES_PER_DAY }, (_, i) => (
-      <span key={i} className={`dot ${i < done ? 'dot--done' : ''} ${i === at ? 'dot--at' : ''}`} />
+const Stars = ({ n }: { n: number }) => (
+  <span className="stars" aria-label={`${n} of 3 stars`}>
+    {[0, 1, 2].map((i) => (
+      <span
+        key={i}
+        className={i < n ? 'star on' : 'star'}
+        style={{ animationDelay: `${0.25 + i * 0.18}s` }}
+      >
+        ★
+      </span>
     ))}
+  </span>
+);
+
+const Axes = ({ used }: { used: number }) => (
+  <span className="axes" aria-label={`${TRENCHES - used} cuts left`}>
+    {Array.from({ length: TRENCHES }, (_, i) => (
+      <span key={i} className={i < TRENCHES - used ? 'axe' : 'axe used'}>
+        🪓
+      </span>
+    ))}
+  </span>
+);
+
+const Coach = ({ onClose }: { onClose: () => void }) => (
+  <div className="coach" onClick={onClose}>
+    <div className="coach-card" onClick={(e) => e.stopPropagation()}>
+      <p className="eyebrow">How fire works</p>
+      <ul>
+        <li>
+          <span>🔥</span>
+          <span>
+            Fire spreads to <b>touching trees</b>, one step at a time.
+          </span>
+        </li>
+        <li>
+          <span>💨</span>
+          <span>
+            Wind throws embers <b>2 tiles</b> downwind, so a single cut won’t
+            hold it there.
+          </span>
+        </li>
+        <li>
+          <span>🌾</span>
+          <span>Grass, water and rock don’t burn.</span>
+        </li>
+        <li>
+          <span>🪓</span>
+          <span>
+            Tap up to <b>{TRENCHES} trees</b> to cut firebreaks, then light it.
+            You get {ATTEMPTS} tries.
+          </span>
+        </li>
+      </ul>
+      <button className="btn btn--primary" onClick={onClose}>
+        Got it
+      </button>
+    </div>
   </div>
 );
 
+type Phase = 'plan' | 'burn' | 'after';
+
 const Play = ({
   state,
-  onFinish,
+  onDone,
 }: {
   state: StateResponse;
-  onFinish: (taps: Tap[]) => void;
+  onDone: (runs: Run[]) => void;
 }) => {
-  const scenes = useMemo(() => scenesFor(state.day), [state.day]);
-  const firstOpen = state.taps.findIndex((t) => t === null);
-  const [index, setIndex] = useState(firstOpen < 0 ? 0 : firstOpen);
-  const [taps, setTaps] = useState<(Tap | null)[]>(state.taps);
-  const [draft, setDraft] = useState<Tap | null>(null);
-  const [reveal, setReveal] = useState<Reveal | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [hint, setHint] = useState(() => {
+  const { valley, parSaved } = useMemo(
+    () => dailyValley(state.day),
+    [state.day]
+  );
+  const lastPlan = state.runs.at(-1)?.plan ?? [];
+  const [cuts, setCuts] = useState<Set<number>>(() => new Set(lastPlan));
+  const [runs, setRuns] = useState<Run[]>(state.runs);
+  const [left, setLeft] = useState(
+    state.loggedIn ? state.attemptsLeft : ATTEMPTS - state.runs.length
+  );
+  const [phase, setPhase] = useState<Phase>('plan');
+  const [burn, setBurn] = useState<Burn | null>(null);
+  const [tick, setTick] = useState(0);
+  const [result, setResult] = useState<Run | null>(null);
+  const [shake, setShake] = useState(false);
+  const [coach, setCoach] = useState(() => {
     try {
-      return !localStorage.getItem(HINT_KEY);
+      return !localStorage.getItem(COACH_KEY);
     } catch {
       return true;
     }
   });
+  const timer = useRef<number | null>(null);
 
-  const scene = scenes[index];
-  if (!scene) return null;
-  const last = index === SCENES_PER_DAY - 1;
-  const mode = modeFor(state.day, index);
-  const twist = mode.kind === 'split';
+  const ignitedAt = useMemo(() => {
+    const at = new Int16Array(valley.tiles.length).fill(-1);
+    burn?.ticks.forEach((cells, t) => cells.forEach((c) => (at[c] = t)));
+    return at;
+  }, [burn, valley.tiles.length]);
 
-  const lockIn = async () => {
-    if (!draft || busy) return;
-    setBusy(true);
+  const housesLeft = useMemo(() => {
+    let n = 0;
+    valley.tiles.forEach((t, i) => {
+      if (t !== HOUSE) return;
+      const a = ignitedAt[i] ?? -1;
+      if (a < 0 || a > tick) n++;
+    });
+    return n;
+  }, [valley.tiles, ignitedAt, tick]);
+
+  useEffect(
+    () => () => {
+      if (timer.current) window.clearInterval(timer.current);
+    },
+    []
+  );
+
+  const closeCoach = () => {
+    setCoach(false);
     try {
-      const r = await sendTap(index, draft);
-      const next = [...taps];
-      next[index] = draft;
-      setTaps(next);
-      setReveal(r);
-      sfx.reveal(r.others > 0 ? r.pts : 60);
-      if (hint) {
-        setHint(false);
-        try {
-          localStorage.setItem(HINT_KEY, '1');
-        } catch {
-          /* storage may be blocked */
-        }
-      }
-    } catch (err) {
-      console.error(err);
-      showToast('Could not reach the crowd. Try again.');
-    } finally {
-      setBusy(false);
+      localStorage.setItem(COACH_KEY, '1');
+    } catch {
+      /* storage may be blocked */
     }
   };
 
-  const next = () => {
-    if (last) {
-      const all = taps.filter((t): t is Tap => t !== null);
-      if (all.length === SCENES_PER_DAY) {
-        sfx.finish();
-        onFinish(all);
-      }
+  const toggle = (i: number) => {
+    if (phase !== 'plan') return;
+    if (!diggable(valley, i)) {
+      sfx.deny();
+      setShake(true);
+      window.setTimeout(() => setShake(false), 350);
       return;
     }
-    setIndex(index + 1);
-    setDraft(null);
-    setReveal(null);
+    const next = new Set(cuts);
+    if (next.has(i)) {
+      next.delete(i);
+      sfx.undo();
+    } else {
+      if (next.size >= TRENCHES) {
+        sfx.deny();
+        showToast(`Only ${TRENCHES} cuts. Tap a stump to move it.`);
+        return;
+      }
+      next.add(i);
+      sfx.chop();
+    }
+    setCuts(next);
   };
 
-  const tier = reveal ? tierOf(reveal.pts, reveal.others) : null;
-  const pickDraft = (t: Tap) => {
-    sfx.tap();
-    setDraft(t);
+  const ignite = () => {
+    if (phase !== 'plan' || left <= 0) return;
+    const b = simulate(valley, cuts);
+    const local = outcome(valley, cuts, b);
+    setBurn(b);
+    setTick(0);
+    setPhase('burn');
+    sfx.ignite();
+    const plan = [...cuts];
+    const request = sendRun(plan).catch((err) => {
+      console.error(err);
+      return null;
+    });
+    let t = 0;
+    let houses = valley.houses;
+    timer.current = window.setInterval(() => {
+      t++;
+      setTick(t);
+      const caught = b.ticks[t] ?? [];
+      if (caught.length) sfx.crackle(caught.length);
+      const lost = caught.filter((c) => valley.tiles[c] === HOUSE).length;
+      if (lost) {
+        houses -= lost;
+        sfx.houseLost();
+      }
+      if (t >= b.ticks.length + 1) {
+        if (timer.current) window.clearInterval(timer.current);
+        timer.current = null;
+        void request.then((r) => {
+          const run = r?.run ?? { plan, ...local };
+          const nextRuns = [...runs, run];
+          setRuns(nextRuns);
+          setLeft(r && r.counted ? r.attemptsLeft : Math.max(0, left - 1));
+          setResult(run);
+          setPhase('after');
+          sfx.done(stars(run.saved, parSaved));
+        });
+      }
+    }, TICK_MS);
   };
+
+  const retry = () => {
+    setPhase('plan');
+    setBurn(null);
+    setTick(0);
+    setResult(null);
+  };
+
+  const fx = (i: number): CellFx => {
+    if (!burn) return undefined;
+    const a = ignitedAt[i] ?? -1;
+    if (a < 0 || a > tick) return undefined;
+    return tick - a <= 1 ? 'fire' : 'ash';
+  };
+  const embers = burn
+    ? (burn.ticks[tick] ?? []).filter((c) => burn.jumped[c])
+    : [];
+  const best = runs.reduce((m, r) => Math.max(m, r.saved), 0);
 
   return (
     <div className="screen">
       <header className="topbar">
-        <span className="brand">Common Ground <b>#{state.dayNumber}</b></span>
-        <div className="flex items-center gap-2">
-          <Dots at={index} done={taps.filter(Boolean).length} />
+        <span className="brand">
+          Firebreak <b>#{state.dayNumber}</b>
+        </span>
+        <div className="flex items-center gap-1">
+          <button
+            className="icon-btn"
+            aria-label="How to play"
+            onClick={() => setCoach(true)}
+          >
+            ?
+          </button>
           <MuteButton />
         </div>
       </header>
 
-      <div className={`prompt ${twist ? 'prompt--twist' : ''}`} key={scene.id}>
-        {twist ? <span className="twist-badge">Twist round</span> : null}
-        <h2>{scene.prompt}</h2>
-        <p>
-          {reveal
-            ? 'Here’s where everyone tapped.'
-            : mode.kind === 'split'
-              ? <>Don’t follow the crowd. Find a spot only <b>{mode.words}</b> players pick.</>
-              : 'Tap where you think everyone else will.'}
-        </p>
+      <div className="hud">
+        <WindBadge valley={valley} />
+        <span
+          className="homes"
+          aria-label={`${housesLeft} of ${valley.houses} houses standing`}
+        >
+          {Array.from({ length: valley.houses }, (_, i) => (
+            <span key={i} className={i < housesLeft ? 'home' : 'home lost'}>
+              🏠
+            </span>
+          ))}
+        </span>
       </div>
 
-      <div className="stage">
-        <Board
-          uid={`play-${index}`}
-          scene={scene}
-          tap={reveal ? taps[index] ?? null : draft}
-          heat={reveal ? reveal.heat : null}
-          {...(reveal ? {} : { onTap: pickDraft })}
+      {phase === 'plan' ? (
+        <p className="prompt">
+          The fire starts on the <b>{UPWIND[valley.wind]}</b> edge. Cut trees to
+          keep it from the village.
+        </p>
+      ) : null}
+
+      <div
+        className={`stage ${shake ? 'shake' : ''} ${phase === 'burn' ? 'burning' : ''}`}
+      >
+        <ValleyMap
+          uid="play"
+          valley={valley}
+          cuts={cuts}
+          {...(burn ? { fx, embers } : {})}
+          {...(phase === 'plan' ? { onTile: toggle } : {})}
         />
-        {hint && !draft ? (
-          <div className="hint">
-            Not your favorite. The one you think <em>most people</em> will pick.
-          </div>
-        ) : null}
+        {phase === 'burn' ? <div className="smoke" aria-hidden="true" /> : null}
       </div>
 
       <footer className="actions">
-        {reveal && tier ? (
+        {phase === 'plan' ? (
           <>
-            <div className="verdict">
-              <span className="chip">{tier.emoji} {tier.label}</span>
-              <span>
-                {reveal.others === 0 ? (
-                  'You’re first today. Your tap is the target now.'
-                ) : mode.kind === 'split' ? (
-                  <>
-                    Aim {mode.target}% · got <b><CountUp to={reveal.pct} />%</b> of {reveal.others}
-                  </>
-                ) : (
-                  <>
-                    <b><CountUp to={reveal.pct} />%</b> of {reveal.others} {reveal.others === 1 ? 'player' : 'players'} stood with you
-                  </>
-                )}
+            <div className="plan-row">
+              <Axes used={cuts.size} />
+              <span className="muted small">
+                {left > 0
+                  ? `${left} of ${ATTEMPTS} tries left`
+                  : 'No tries left'}
+                {best > 0 ? ` · best ${best}%` : ''}
               </span>
-              {reveal.others > 0 ? (
-                <span className="pts">
-                  +<CountUp to={reveal.pts} delay={900} />
-                </span>
-              ) : null}
             </div>
-            <button className="btn btn--primary" onClick={next}>
-              {last ? 'See my result' : 'Next scene →'}
+            <button
+              className="btn btn--fire"
+              disabled={left <= 0}
+              onClick={ignite}
+            >
+              {cuts.size === 0
+                ? 'Tap trees to cut, then light it'
+                : 'Light the fire 🔥'}
             </button>
           </>
-        ) : (
-          <button className="btn btn--primary" disabled={!draft || busy} onClick={lockIn}>
-            {busy ? 'Asking the crowd…' : draft ? 'Lock it in' : 'Tap the picture'}
+        ) : phase === 'burn' ? (
+          <button className="btn btn--fire" disabled>
+            Burning…
           </button>
+        ) : (
+          <>
+            {result ? (
+              <div className="verdict">
+                <Stars n={stars(result.saved, parSaved)} />
+                <div>
+                  <p className="big">
+                    Saved <b>{result.saved}%</b> of the valley
+                  </p>
+                  <p className="muted small">
+                    {result.housesSaved}/{valley.houses} homes ·{' '}
+                    {result.treesSaved} trees · par {parSaved}%
+                  </p>
+                </div>
+              </div>
+            ) : null}
+            <div className="row">
+              {left > 0 ? (
+                <button className="btn" onClick={retry}>
+                  Try again ({left} left)
+                </button>
+              ) : null}
+              <button className="btn btn--primary" onClick={() => onDone(runs)}>
+                {left > 0 ? 'Finish' : 'See results'}
+              </button>
+            </div>
+          </>
         )}
       </footer>
+      {coach ? <Coach onClose={closeCoach} /> : null}
     </div>
   );
 };
 
-const Results = ({ state, taps }: { state: StateResponse; taps: Tap[] }) => {
-  const scenes = useMemo(() => scenesFor(state.day), [state.day]);
+const Results = ({ state, runs }: { state: StateResponse; runs: Run[] }) => {
+  const { valley, parSaved } = useMemo(
+    () => dailyValley(state.day),
+    [state.day]
+  );
   const [res, setRes] = useState<ResultsResponse | null>(null);
   const [shared, setShared] = useState(state.shared);
   const [busy, setBusy] = useState<'share' | 'flair' | null>(null);
+  const [view, setView] = useState<'mine' | 'crowd'>('mine');
   const [board, setBoard] = useState(false);
 
   useEffect(() => {
-    getResults(taps)
+    getResults(runs)
       .then((r) => {
         setRes(r);
         setShared(r.shared);
@@ -231,15 +394,26 @@ const Results = ({ state, taps }: { state: StateResponse; taps: Tap[] }) => {
         console.error(err);
         showToast('Could not load results.');
       });
-  }, [taps]);
+  }, [runs]);
 
-  if (!res) {
+  const best =
+    res?.best ??
+    runs.reduce<Run | null>((b, r) => (!b || r.saved > b.saved ? r : b), null);
+  const bestCuts = useMemo(() => new Set(best?.plan ?? []), [best]);
+  const bestBurn = useMemo(
+    () => simulate(valley, bestCuts),
+    [valley, bestCuts]
+  );
+  const heat = useMemo(() => new Map(res?.cuts ?? []), [res]);
+
+  if (!best) {
     return (
       <div className="screen center">
-        <p className="muted">Counting the crowd…</p>
+        <p className="muted">Counting the ashes…</p>
       </div>
     );
   }
+  const st = stars(best.saved, parSaved);
 
   const onShare = async (e: MouseEvent) => {
     if (!state.loggedIn) {
@@ -249,15 +423,18 @@ const Results = ({ state, taps }: { state: StateResponse; taps: Tap[] }) => {
     setBusy('share');
     try {
       const allowed = await canRunAsUser(e.nativeEvent).catch(() => true);
-      const r = allowed ? await share() : { ok: false, message: shareText(state.day, res.scenes, res.streak.streak) };
+      const r = allowed ? await share() : { ok: false, message: '' };
       if (r.ok) {
         setShared(true);
         showToast(r.message);
-      } else {
-        // Fall back to the clipboard so the player can paste it themselves.
+      } else if (r.message.startsWith('Firebreak')) {
         await navigator.clipboard?.writeText(r.message).catch(() => undefined);
-        showToast(r.message.startsWith('Common Ground') ? 'Copied! Paste it in the comments.' : r.message);
+        showToast('Copied! Paste it in the comments.');
+      } else {
+        showToast(r.message || 'Could not share right now.');
       }
+    } catch {
+      showToast('Could not share right now.');
     } finally {
       setBusy(null);
     }
@@ -266,8 +443,7 @@ const Results = ({ state, taps }: { state: StateResponse; taps: Tap[] }) => {
   const onFlair = async () => {
     setBusy('flair');
     try {
-      const r = await wearFlair();
-      showToast(r.message);
+      showToast((await wearFlair()).message);
     } catch {
       showToast('Could not set flair.');
     } finally {
@@ -278,70 +454,133 @@ const Results = ({ state, taps }: { state: StateResponse; taps: Tap[] }) => {
   return (
     <div className="screen scroll">
       <header className="topbar">
-        <span className="brand">Common Ground <b>#{state.dayNumber}</b></span>
+        <span className="brand">
+          Firebreak <b>#{state.dayNumber}</b>
+        </span>
         <span className="muted small">{prettyDate(state.day)}</span>
       </header>
 
       <section className="card result">
         <p className="eyebrow">Today you were a</p>
-        <h1 className="title">{dailyTitle(res.score, res.scored)}</h1>
-        {res.scored === 0 ? (
-          <p className="score">You played first. Your taps are today’s target for everyone else.</p>
-        ) : (
-          <p className="score">
-            <b><CountUp to={res.score} delay={200} /></b>/100 crowd sense
-          </p>
-        )}
-        <div className="thumbs">
-          {res.scenes.map((s, i) => {
-            const sc = scenes[i];
-            if (!sc) return null;
-            const t = tierOf(s.pts, s.others);
-            return (
-              <figure key={sc.id} className="thumb">
-                <Board uid={`r-${i}`} scene={sc} tap={s.tap} heat={s.heat} small />
-                <figcaption>
-                  {t.emoji} {s.others === 0 ? 'first' : s.pts}
-                  {modeFor(state.day, i).kind === 'split' ? <span className="twist-mini">twist</span> : null}
-                </figcaption>
-              </figure>
-            );
-          })}
+        <h1 className="title">{rankTitle(best.saved, parSaved)}</h1>
+        <Stars n={st} />
+        <p className="score">
+          You saved <b>{best.saved}%</b> of the valley · par {parSaved}%
+        </p>
+        <div className="tabs" role="tablist">
+          <button
+            role="tab"
+            aria-selected={view === 'mine'}
+            className={view === 'mine' ? 'on' : ''}
+            onClick={() => setView('mine')}
+          >
+            Your best plan
+          </button>
+          <button
+            role="tab"
+            aria-selected={view === 'crowd'}
+            className={view === 'crowd' ? 'on' : ''}
+            onClick={() => setView('crowd')}
+          >
+            Where everyone cut
+          </button>
+        </div>
+        <div className="result-map">
+          {view === 'mine' ? (
+            <ValleyMap
+              uid="res"
+              valley={valley}
+              cuts={bestCuts}
+              fx={(i) => (bestBurn.burned[i] ? 'ash' : undefined)}
+              showWind={false}
+            />
+          ) : (
+            <ValleyMap
+              uid="crowd"
+              valley={valley}
+              cuts={new Set()}
+              heat={heat}
+              showWind={false}
+            />
+          )}
         </div>
         <div className="stats">
-          <div><b>{res.players}</b><span>played</span></div>
-          <div><b>{res.rank ? `#${res.rank}` : '—'}</b><span>your rank</span></div>
-          <div><b>{res.streak.streak > 0 ? `🔥 ${res.streak.streak}` : '—'}</b><span>day streak</span></div>
+          <div>
+            <b>{res?.players ?? '—'}</b>
+            <span>firefighters</span>
+          </div>
+          <div>
+            <b>{res ? `${res.avg}%` : '—'}</b>
+            <span>avg saved</span>
+          </div>
+          <div>
+            <b>{res?.rank ? `#${res.rank}` : '—'}</b>
+            <span>your rank</span>
+          </div>
+          <div>
+            <b>
+              {res && res.streak.streak > 0 ? `🔥${res.streak.streak}` : '—'}
+            </b>
+            <span>streak</span>
+          </div>
         </div>
       </section>
 
       <div className="stack">
-        <button className="btn btn--primary" disabled={shared || busy !== null} onClick={onShare}>
-          {shared ? 'Shared in the comments ✓' : busy === 'share' ? 'Posting…' : 'Share to comments'}
+        <button
+          className="btn btn--primary"
+          disabled={shared || busy !== null}
+          onClick={onShare}
+        >
+          {shared
+            ? 'Shared in the comments ✓'
+            : busy === 'share'
+              ? 'Posting…'
+              : 'Share to comments'}
         </button>
         <div className="row">
-          <button className="btn" disabled={busy !== null || !state.loggedIn} onClick={onFlair}>
+          <button
+            className="btn"
+            disabled={busy !== null || !state.loggedIn}
+            onClick={onFlair}
+          >
             {busy === 'flair' ? 'Setting…' : 'Wear my flair'}
           </button>
           <button className="btn" onClick={() => setBoard(!board)}>
             {board ? 'Hide leaders' : 'Today’s leaders'}
           </button>
         </div>
-        {board ? (
+        {board && res ? (
           <ol className="leaders">
-            {res.leaders.length === 0 ? <li className="muted">No one yet. Be the first.</li> : null}
+            {res.leaders.length === 0 ? (
+              <li className="muted">No one yet.</li>
+            ) : null}
             {res.leaders.map((l, i) => (
-              <li key={l.name} className={l.name === state.username ? 'me' : ''}>
-                <span>{i + 1}. u/{l.name}</span>
-                <b>{l.score}</b>
+              <li
+                key={l.name}
+                className={l.name === state.username ? 'me' : ''}
+              >
+                <span>
+                  {i + 1}. u/{l.name}
+                </span>
+                <b>{l.score}%</b>
               </li>
             ))}
           </ol>
         ) : null}
         <p className="muted small center-text">
-          Scores move as more people play. Come back tonight, and tomorrow for five new scenes.
+          A new valley burns tomorrow at 00:00 UTC.
         </p>
-        <button className="btn btn--ghost" onClick={(e) => { try { exitExpandedMode(e.nativeEvent); } catch { /* already inline */ } }}>
+        <button
+          className="btn btn--ghost"
+          onClick={(e) => {
+            try {
+              exitExpandedMode(e.nativeEvent);
+            } catch {
+              /* already inline */
+            }
+          }}
+        >
           Back to the discussion
         </button>
       </div>
@@ -351,15 +590,15 @@ const Results = ({ state, taps }: { state: StateResponse; taps: Tap[] }) => {
 
 export const App = () => {
   const [state, setState] = useState<StateResponse | null>(null);
-  const [done, setDone] = useState<Tap[] | null>(null);
+  const [done, setDone] = useState<Run[] | null>(null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
     getState()
       .then((s) => {
         setState(s);
-        const all = s.taps.filter((t): t is Tap => t !== null);
-        if (all.length === SCENES_PER_DAY) setDone(all);
+        if (s.loggedIn && s.attemptsLeft === 0 && s.runs.length > 0)
+          setDone(s.runs);
       })
       .catch((err) => {
         console.error(err);
@@ -370,18 +609,24 @@ export const App = () => {
   if (error) {
     return (
       <div className="screen center">
-        <p className="muted">The crowd is unreachable right now. Try reopening the post.</p>
+        <p className="muted">
+          Can’t reach the valley right now. Try reopening the post.
+        </p>
       </div>
     );
   }
   if (!state) {
     return (
       <div className="screen center">
-        <p className="muted">Gathering the crowd…</p>
+        <p className="muted">Scouting the valley…</p>
       </div>
     );
   }
-  return done ? <Results state={state} taps={done} /> : <Play state={state} onFinish={setDone} />;
+  return done ? (
+    <Results state={state} runs={done} />
+  ) : (
+    <Play state={state} onDone={setDone} />
+  );
 };
 
 createRoot(document.getElementById('root')!).render(

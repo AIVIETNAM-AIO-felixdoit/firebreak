@@ -3,71 +3,57 @@ import './index.css';
 import { StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { requestExpandedMode } from '@devvit/web/client';
-import { SCENES_PER_DAY, prettyDate, type StateResponse } from '../shared/game';
-import { scenesFor } from './scenes';
-import { Board } from './Board';
+import { ATTEMPTS, dailyValley } from '../shared/fire';
+import { prettyDate, type StateResponse } from '../shared/game';
+import { ValleyMap, WindBadge } from './Valley';
 import { getState } from './api';
-
-const Recap = ({ state }: { state: StateResponse }) => {
-  const y = state.yesterday;
-  const scene = useMemo(() => (y ? scenesFor(y.day)[y.scene] : undefined), [y]);
-  if (!y || !scene) return null;
-  return (
-    <div className="recap">
-      <div className="recap-board">
-        <Board uid="recap" scene={scene} tap={null} heat={y.heat} small />
-      </div>
-      <p>
-        <b>Yesterday</b>: {y.players} players. On “{scene.prompt.replace(/\.$/, '')}”, <b>{y.peakShare}%</b> landed on one spot.
-      </p>
-    </div>
-  );
-};
 
 export const Splash = () => {
   const [state, setState] = useState<StateResponse | null>(null);
   useEffect(() => {
     getState().then(setState).catch(console.error);
   }, []);
-  const scenes = useMemo(() => (state ? scenesFor(state.day) : []), [state]);
-  const done = state ? state.taps.filter(Boolean).length : 0;
-  const finished = done === SCENES_PER_DAY;
+  const day = state?.day;
+  const valley = useMemo(() => (day ? dailyValley(day).valley : null), [day]);
+  const best = state ? state.runs.reduce((m, r) => Math.max(m, r.saved), 0) : 0;
+  const played = (state?.runs.length ?? 0) > 0;
+  const out = state ? state.attemptsLeft === 0 && played : false;
 
   return (
     <div className="splash">
-      <div className="splash-art" aria-hidden="true">
-        {scenes.slice(0, 3).map((s, i) => (
-          <div key={s.id} className={`splash-tile splash-tile--${i}`}>
-            <Board uid={`s-${i}`} scene={s} tap={null} heat={null} small />
-          </div>
-        ))}
+      <div className="splash-map">
+        {valley ? <ValleyMap uid="splash" valley={valley} cuts={new Set()} small /> : <div className="map-skel" />}
       </div>
       <div className="splash-copy">
-        <p className="eyebrow">
-          {state ? `#${state.dayNumber} · ${prettyDate(state.day)}` : 'Daily'}
+        <p className="eyebrow">{state ? `#${state.dayNumber} · ${prettyDate(state.day)}` : 'Daily'}</p>
+        <h1 className="title title--fire">Firebreak</h1>
+        <p className="lede">
+          A wildfire is coming. Cut <b>six trees</b> to save the village.
         </p>
-        <h1 className="title">Common Ground</h1>
-        <p className="lede">Five pictures. Tap where you think <em>everyone else</em> will.</p>
-        <button
-          className="btn btn--primary btn--big"
-          onClick={(e) => requestExpandedMode(e.nativeEvent, 'game')}
-        >
-          {finished ? 'See today’s crowd map' : done > 0 ? `Continue (${done}/${SCENES_PER_DAY})` : 'Play today'}
-        </button>
-        {state?.yesterday ? (
-          <Recap state={state} />
+        {valley ? (
+          <p className="splash-hud">
+            <WindBadge valley={valley} /> <span>🏠 ×{valley.houses}</span>
+          </p>
         ) : null}
+        <button className="btn btn--fire btn--big" onClick={(e) => requestExpandedMode(e.nativeEvent, 'game')}>
+          {out ? 'See results' : played ? `Keep fighting (best ${best}%)` : 'Fight today’s fire'}
+        </button>
         <p className="muted small">
           {state
             ? [
-                `${state.playersToday} played`,
+                state.players > 0 ? `${state.players} firefighters · ${state.avg}% saved on average` : 'Be the first firefighter today',
                 state.streak.streak > 0 ? `🔥 ${state.streak.streak}-day streak` : null,
-                state.isToday ? '~2 min' : 'Archive puzzle',
+                state.isToday ? `${ATTEMPTS} tries` : 'Archive fire',
               ]
                 .filter(Boolean)
                 .join(' · ')
-            : '~2 min'}
+            : ' '}
         </p>
+        {state?.yesterday?.top ? (
+          <p className="yesterday small">
+            Yesterday: {state.yesterday.players} firefighters. Top: u/{state.yesterday.top.name} saved {state.yesterday.top.saved}%.
+          </p>
+        ) : null}
       </div>
     </div>
   );

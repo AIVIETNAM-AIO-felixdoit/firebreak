@@ -30,7 +30,7 @@
   "menu": {
     "items": [
       {
-        "label": "Post today's Common Ground",
+        "label": "Post today's Firebreak",
         "description": "Create today's daily puzzle post",
         "location": "subreddit",
         "forUserType": "moderator",

@@ -1,38 +1,34 @@
 import { Hono } from 'hono';
 import { context, reddit } from '@devvit/web/server';
+import { ATTEMPTS, cleanPlan, dailyValley, outcome, rankTitle, stars } from '../../shared/fire';
 import {
-  SCENES_PER_DAY,
-  clamp,
-  crowdShare,
-  dailyTitle,
   dayNumber,
   isDayKey,
-  modeFor,
-  pointsFor,
   prevDay,
-  shareText,
   todayKey,
   type FlairResponse,
   type ResultsResponse,
+  type Run,
+  type RunResponse,
   type ShareResponse,
   type StateResponse,
-  type Tap,
-  type TapRequest,
-  type TapResponse,
+  type Yesterday,
 } from '../../shared/game';
 import {
+  addPlayer,
+  addToSum,
+  avgOn,
   bumpStreak,
+  countCuts,
   hasShared,
-  markFinished,
   playersOn,
+  readBestPlan,
   readBoard,
-  readHeat,
+  readCuts,
+  readRuns,
   readStreak,
-  readTaps,
-  recapOf,
-  recordTap,
-  scoreDay,
-  setBoard,
+  recordRun,
+  setBest,
   setShared,
 } from '../core/store';
 import { ensurePin } from '../core/post';
@@ -47,104 +43,127 @@ const postDay = (): string => {
   return isDayKey(d) ? d : todayKey();
 };
 
-const fullTaps = (taps: (Tap | null)[]): Tap[] | null =>
-  taps.every((t): t is Tap => t !== null) ? taps : null;
+const bestOf = (runs: Run[]): Run | null =>
+  runs.reduce<Run | null>((b, r) => (!b || r.saved > b.saved ? r : b), null);
+
+const noStreak = { streak: 0, best: 0, played: 0 };
+
+const yesterdayOf = async (day: string): Promise<Yesterday | null> => {
+  const y = prevDay(day);
+  const players = await playersOn(y);
+  if (players === 0) return null;
+  const [avg, board] = await Promise.all([avgOn(y), readBoard(y, null)]);
+  const leader = board.leaders[0];
+  const run = leader ? await readBestPlan(y, leader.name) : null;
+  return {
+    day: y,
+    players,
+    avg,
+    top: leader && run ? { name: leader.name, saved: run.saved, plan: run.plan } : null,
+  };
+};
 
 api.get('/state', async (c) => {
   const day = postDay();
-  const today = todayKey();
   const user = context.userId;
-  const username = context.username ?? null;
-  const yDay = prevDay(day);
-  const [taps, playersToday, streak, shared, recap] = await Promise.all([
-    user ? readTaps(day, user) : Promise.resolve(Array(SCENES_PER_DAY).fill(null)),
+  const [runs, players, avg, streak, shared, yesterday] = await Promise.all([
+    user ? readRuns(day, user) : Promise.resolve([]),
     playersOn(day),
-    user
-      ? readStreak(user, today)
-      : Promise.resolve({ streak: 0, best: 0, played: 0 }),
+    avgOn(day),
+    user ? readStreak(user, todayKey()) : Promise.resolve(noStreak),
     user ? hasShared(day, user) : Promise.resolve(false),
-    recapOf(yDay).catch(() => null),
+    yesterdayOf(day).catch(() => null),
   ]);
   return c.json<StateResponse>({
     day,
     dayNumber: dayNumber(day),
-    isToday: day === today,
+    isToday: day === todayKey(),
     loggedIn: Boolean(user),
-    username,
-    taps,
-    playersToday,
+    username: context.username ?? null,
+    runs,
+    attemptsLeft: Math.max(0, ATTEMPTS - runs.length),
+    players,
+    avg,
     streak: { streak: streak.streak, best: streak.best, played: streak.played },
     shared,
-    yesterday: recap ? { day: yDay, ...recap } : null,
+    yesterday,
   });
 });
 
-api.post('/tap', async (c) => {
-  const body = await c.req.json<Partial<TapRequest>>();
-  const scene = Number(body.scene);
-  const x = Number(body.x);
-  const y = Number(body.y);
-  if (
-    !Number.isInteger(scene) ||
-    scene < 0 ||
-    scene >= SCENES_PER_DAY ||
-    !Number.isFinite(x) ||
-    !Number.isFinite(y)
-  ) {
-    return c.json<ErrorResponse>({ status: 'error', message: 'Bad tap' }, 400);
-  }
-  const tap = { x: clamp(x, 0, 100), y: clamp(y, 0, 100) };
+api.post('/run', async (c) => {
+  const body = await c.req.json<{ plan?: unknown }>().catch(() => ({ plan: undefined }));
   const day = postDay();
-  const user = context.userId;
+  const { valley } = dailyValley(day);
+  const plan = cleanPlan(valley, body.plan);
+  if (!plan) return c.json<ErrorResponse>({ status: 'error', message: 'Bad plan' }, 400);
 
-  let counted = false;
-  if (user) {
-    counted = await recordTap(day, user, scene, tap);
-    if (counted && scene === SCENES_PER_DAY - 1) {
-      const taps = fullTaps(await readTaps(day, user));
-      if (taps) {
-        await markFinished(day);
-        await bumpStreak(user, day, todayKey());
-      }
-    }
+  const o = outcome(valley, plan);
+  const run: Run = { plan: [...plan], ...o };
+  const user = context.userId;
+  const name = context.username;
+
+  if (!user || !name) {
+    // Logged-out players can play; nothing is stored.
+    return c.json<RunResponse>({ run, attemptsLeft: 0, best: run.saved, counted: false });
   }
-  const heat = await readHeat(day, scene);
-  // If the tap was stored, it is inside `heat` and must not count as a match with itself.
-  const { pct, others } = crowdShare(heat, tap.x, tap.y, counted || Boolean(user));
-  const pts = pointsFor(modeFor(day, scene), pct);
-  return c.json<TapResponse>({ heat, pct, pts, others });
+
+  const before = await readRuns(day, user);
+  if (before.length >= ATTEMPTS) {
+    const best = bestOf(before);
+    return c.json<RunResponse>({ run, attemptsLeft: 0, best: best?.saved ?? run.saved, counted: false });
+  }
+  const stored = await recordRun(day, user, before.length, run);
+  if (!stored) {
+    return c.json<RunResponse>({ run, attemptsLeft: 0, best: bestOf(before)?.saved ?? run.saved, counted: false });
+  }
+
+  const prevBest = bestOf(before);
+  if (before.length === 0) {
+    await addPlayer(day);
+    await bumpStreak(user, day, todayKey());
+  }
+  await countCuts(day, run.plan);
+  if (!prevBest || run.saved > prevBest.saved) {
+    await addToSum(day, run.saved - (prevBest?.saved ?? 0));
+    await setBest(day, name, run);
+  }
+  return c.json<RunResponse>({
+    run,
+    attemptsLeft: ATTEMPTS - before.length - 1,
+    best: Math.max(run.saved, prevBest?.saved ?? 0),
+    counted: true,
+  });
 });
 
 api.post('/results', async (c) => {
-  const body = await c.req.json<{ taps?: Tap[] }>().catch(() => ({ taps: undefined }));
+  const body = await c.req.json<{ runs?: Run[] }>().catch(() => ({ runs: undefined }));
   const day = postDay();
   const user = context.userId;
   const name = context.username ?? null;
-  const today = todayKey();
+  const { valley, parSaved } = dailyValley(day);
 
-  let taps: Tap[] | null = null;
-  if (user) taps = fullTaps(await readTaps(day, user));
-  // Logged-out players keep their taps on the device only.
-  if (!taps && !user && Array.isArray(body.taps) && body.taps.length === SCENES_PER_DAY) {
-    taps = body.taps.map((t) => ({ x: clamp(Number(t.x), 0, 100), y: clamp(Number(t.y), 0, 100) }));
+  let runs: Run[] = user ? await readRuns(day, user) : [];
+  if (!user && Array.isArray(body.runs)) {
+    // Re-score logged-out runs on the server instead of trusting them.
+    runs = body.runs
+      .map((r) => cleanPlan(valley, r?.plan))
+      .filter((p): p is Set<number> => p !== null)
+      .map((p) => ({ plan: [...p], ...outcome(valley, p) }));
   }
-  if (!taps) {
-    return c.json<ErrorResponse>({ status: 'error', message: 'Not finished yet' }, 400);
-  }
-
-  const { scenes, score, scored } = await scoreDay(day, taps);
-  if (user && name && scored > 0) await setBoard(day, name, score);
-  const [board, players, streak, shared] = await Promise.all([
-    readBoard(day, user ? name : null),
+  const [cuts, players, avg, board, streak, shared] = await Promise.all([
+    readCuts(day),
     playersOn(day),
-    user ? readStreak(user, today) : Promise.resolve({ streak: 0, best: 0, played: 0 }),
+    avgOn(day),
+    readBoard(day, user ? name : null),
+    user ? readStreak(user, todayKey()) : Promise.resolve(noStreak),
     user ? hasShared(day, user) : Promise.resolve(false),
   ]);
   return c.json<ResultsResponse>({
-    scenes,
-    score,
-    scored,
+    best: bestOf(runs),
+    parSaved,
+    cuts,
     players,
+    avg,
     rank: board.rank,
     leaders: board.leaders,
     streak: { streak: streak.streak, best: streak.best, played: streak.played },
@@ -152,21 +171,27 @@ api.post('/results', async (c) => {
   });
 });
 
+/** The emoji line posted to the results thread. */
+const shareLine = (day: string, run: Run, parSaved: number, houses: number, streak: number) => {
+  const homes = '🏠'.repeat(run.housesSaved) + '🔥'.repeat(Math.max(0, houses - run.housesSaved));
+  const st = '⭐'.repeat(stars(run.saved, parSaved)) || '—';
+  const streakPart = streak > 1 ? ` · 🔥${streak}-day streak` : '';
+  return `Firebreak #${dayNumber(day)} — ${homes} — saved ${run.saved}% of the valley ${st} (${rankTitle(run.saved, parSaved)})${streakPart}`;
+};
+
 api.post('/share', async (c) => {
   const day = postDay();
   const user = context.userId;
   const postId = context.postId;
-  if (!user || !postId) {
-    return c.json<ShareResponse>({ ok: false, message: 'Log in to share your result.' });
-  }
-  const taps = fullTaps(await readTaps(day, user));
-  if (!taps) return c.json<ShareResponse>({ ok: false, message: 'Finish all five scenes first.' });
+  if (!user || !postId) return c.json<ShareResponse>({ ok: false, message: 'Log in to share your result.' });
+  const best = bestOf(await readRuns(day, user));
+  if (!best) return c.json<ShareResponse>({ ok: false, message: 'Play first, then share.' });
   if (await hasShared(day, user)) {
     return c.json<ShareResponse>({ ok: false, message: 'You already shared today’s result.' });
   }
-  const { scenes } = await scoreDay(day, taps);
+  const { valley, parSaved } = dailyValley(day);
   const streak = await readStreak(user, todayKey());
-  const text = shareText(day, scenes, streak.streak);
+  const text = shareLine(day, best, parSaved, valley.houses, streak.streak);
   try {
     const pinId = await ensurePin(postId, dayNumber(day));
     await reddit.submitComment({ id: pinId, text, runAs: 'USER' });
@@ -182,23 +207,20 @@ api.post('/flair', async (c) => {
   const user = context.userId;
   const name = context.username;
   const sub = context.subredditName;
-  if (!user || !name || !sub) {
-    return c.json<FlairResponse>({ ok: false, message: 'Log in to wear a flair.' });
-  }
+  if (!user || !name || !sub) return c.json<FlairResponse>({ ok: false, message: 'Log in to wear a flair.' });
   const day = postDay();
-  const taps = fullTaps(await readTaps(day, user));
-  if (!taps) return c.json<FlairResponse>({ ok: false, message: 'Finish today first.' });
-  const { score, scored } = await scoreDay(day, taps);
+  const best = bestOf(await readRuns(day, user));
+  if (!best) return c.json<FlairResponse>({ ok: false, message: 'Play first.' });
+  const { parSaved } = dailyValley(day);
   const streak = await readStreak(user, todayKey());
-  const title = dailyTitle(score, scored);
-  const text =
-    streak.streak > 1 ? `${title} · 🔥${streak.streak}` : `${title} · #${dayNumber(day)}`;
+  const title = rankTitle(best.saved, parSaved);
+  const text = streak.streak > 1 ? `${title} · 🔥${streak.streak}` : `${title} · #${dayNumber(day)}`;
   try {
     await reddit.setUserFlair({
       subredditName: sub,
       username: name,
       text,
-      backgroundColor: '#2b2140',
+      backgroundColor: '#3a1d12',
       textColor: 'light',
     });
     return c.json<FlairResponse>({ ok: true, message: `Flair set: ${text}` });

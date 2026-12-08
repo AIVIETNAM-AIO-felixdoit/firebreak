@@ -1,10 +1,10 @@
 import type {
   FlairResponse,
   ResultsResponse,
+  Run,
+  RunResponse,
   ShareResponse,
   StateResponse,
-  Tap,
-  TapResponse,
 } from '../shared/game';
 
 const call = async <T,>(path: string, body?: unknown): Promise<T> => {
@@ -19,7 +19,7 @@ const call = async <T,>(path: string, body?: unknown): Promise<T> => {
 };
 
 export const getState = () => call<StateResponse>('state');
-export const sendTap = (scene: number, t: Tap) => call<TapResponse>('tap', { scene, ...t });
-export const getResults = (taps: Tap[]) => call<ResultsResponse>('results', { taps });
+export const sendRun = (plan: number[]) => call<RunResponse>('run', { plan });
+export const getResults = (runs: Run[]) => call<ResultsResponse>('results', { runs });
 export const share = () => call<ShareResponse>('share', {});
 export const wearFlair = () => call<FlairResponse>('flair', {});
