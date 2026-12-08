@@ -65,10 +65,12 @@ export const Board = ({ scene, tap, heat, onTap, small, uid }: Props) => {
             filter={`url(#blur-${uid})`}
             style={{ mixBlendMode: scene.dark ? 'screen' : 'multiply' }}
           >
-            {heat.map(([bx, by, c]) => {
+            {heat.map(([bx, by, c], i) => {
               const t = max > 0 ? c / max : 0;
               return (
                 <circle
+                  className="drop"
+                  style={{ animationDelay: `${Math.min(i * 22, 650)}ms` }}
                   key={`${bx},${by}`}
                   cx={binCenter(bx)}
                   cy={binCenter(by)}

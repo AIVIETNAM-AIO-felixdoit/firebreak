@@ -67,20 +67,71 @@ export const crowdShare = (
   return { pct: Math.round((Math.max(0, near) / total) * 100), others: total };
 };
 
-export type Tier = { emoji: string; label: string };
+// ---- round modes ----
 
-export const tierOf = (pct: number, others: number): Tier => {
-  if (others === 0) return { emoji: '⭐', label: 'Trailblazer' };
-  if (pct >= 40) return { emoji: '🟪', label: 'Hivemind' };
-  if (pct >= 20) return { emoji: '🟧', label: 'In the crowd' };
-  if (pct >= 8) return { emoji: '🟨', label: 'On the edge' };
-  return { emoji: '⬜', label: 'Lone wolf' };
+export const strHash = (str: string): number => {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
 };
 
-export const dailyTitle = (score: number): string => {
-  if (score >= 40) return 'Hivemind';
-  if (score >= 25) return 'Crowd Reader';
-  if (score >= 12) return 'Free Spirit';
+/** Scene 4 of every day is a twist: aim for an exact slice of the crowd. */
+export const TWIST_SCENE = 3;
+const TWIST_TARGETS = [10, 20, 25, 33] as const;
+const TWIST_WORDS: Record<number, string> = {
+  10: '1 in 10',
+  20: '1 in 5',
+  25: '1 in 4',
+  33: '1 in 3',
+};
+
+export type RoundMode =
+  | { kind: 'crowd' }
+  | { kind: 'split'; target: number; words: string };
+
+export const modeFor = (day: string, scene: number): RoundMode => {
+  if (scene !== TWIST_SCENE) return { kind: 'crowd' };
+  const target = TWIST_TARGETS[strHash(`twist:${day}`) % TWIST_TARGETS.length] ?? 25;
+  return { kind: 'split', target, words: TWIST_WORDS[target] ?? `${target}%` };
+};
+
+/** Points 0-100 for one scene. 40% of the crowd on your spot = full marks. */
+export const pointsFor = (mode: RoundMode, pct: number): number => {
+  if (mode.kind === 'crowd') return clamp(Math.round(pct * 2.5), 0, 100);
+  const miss = Math.abs(pct - mode.target);
+  return clamp(Math.round(100 - (miss * 100) / mode.target), 0, 100);
+};
+
+export type Tier = { emoji: string; label: string };
+
+export const tierOf = (pts: number, others: number): Tier => {
+  if (others === 0) return { emoji: '⭐', label: 'Trailblazer' };
+  if (pts >= 75) return { emoji: '🟪', label: 'Bullseye' };
+  if (pts >= 45) return { emoji: '🟧', label: 'Close' };
+  if (pts >= 15) return { emoji: '🟨', label: 'On the edge' };
+  return { emoji: '⬜', label: 'Way off' };
+};
+
+/** Day score = average points over scenes where someone else had already played. */
+export const dayScore = (
+  results: { pts: number; others: number }[]
+): { score: number; scored: number } => {
+  const scored = results.filter((r) => r.others > 0);
+  if (scored.length === 0) return { score: 0, scored: 0 };
+  return {
+    score: Math.round(scored.reduce((a, r) => a + r.pts, 0) / scored.length),
+    scored: scored.length,
+  };
+};
+
+export const dailyTitle = (score: number, scored = 1): string => {
+  if (scored === 0) return 'Trailblazer';
+  if (score >= 70) return 'Hivemind';
+  if (score >= 45) return 'Crowd Reader';
+  if (score >= 20) return 'Free Spirit';
   return 'Lone Wolf';
 };
 
@@ -100,6 +151,7 @@ export type StateResponse = {
   playersToday: number;
   streak: StreakInfo;
   shared: boolean;
+  yesterday: Recap | null;
 };
 
 export type TapRequest = { scene: number; x: number; y: number };
@@ -107,6 +159,7 @@ export type TapRequest = { scene: number; x: number; y: number };
 export type TapResponse = {
   heat: HeatBin[];
   pct: number;
+  pts: number;
   others: number;
 };
 
@@ -114,7 +167,17 @@ export type SceneResult = {
   tap: Tap;
   heat: HeatBin[];
   pct: number;
+  pts: number;
   others: number;
+};
+
+/** The day's most agreed-on scene, for the "yesterday" recap. */
+export type Recap = {
+  day: string;
+  players: number;
+  scene: number;
+  heat: HeatBin[];
+  peakShare: number;
 };
 
 export type LeaderRow = { name: string; score: number };
@@ -122,6 +185,7 @@ export type LeaderRow = { name: string; score: number };
 export type ResultsResponse = {
   scenes: SceneResult[];
   score: number;
+  scored: number;
   players: number;
   rank: number | null;
   leaders: LeaderRow[];
@@ -135,11 +199,15 @@ export type FlairResponse = { ok: boolean; message: string };
 
 export const shareText = (
   day: string,
-  results: { pct: number; others: number }[],
-  score: number,
+  results: { pts: number; others: number }[],
   streak: number
 ): string => {
-  const row = results.map((r) => tierOf(r.pct, r.others).emoji).join('');
+  const row = results.map((r) => tierOf(r.pts, r.others).emoji).join('');
+  const { score, scored } = dayScore(results);
   const streakPart = streak > 1 ? ` · 🔥 ${streak}-day streak` : '';
-  return `Common Ground #${dayNumber(day)} — ${row} — stood with ${score}% of the crowd (${dailyTitle(score)})${streakPart}`;
+  const body =
+    scored === 0
+      ? `first to play — my taps are today's target (Trailblazer)`
+      : `${score}/100 (${dailyTitle(score)})`;
+  return `Common Ground #${dayNumber(day)} — ${row} — ${body}${streakPart}`;
 };

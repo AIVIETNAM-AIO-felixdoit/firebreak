@@ -166,15 +166,18 @@ const island: Maker = (rng) => {
     const a = (i / k) * Math.PI * 2;
     return [cx + Math.cos(a) * r, cy + Math.sin(a) * r * 0.8] as const;
   });
+  const mid = (i: number) => {
+    const p = pts[i % k] ?? [cx, cy];
+    const n = pts[(i + 1) % k] ?? p;
+    return `${((p[0] + n[0]) / 2).toFixed(1)},${((p[1] + n[1]) / 2).toFixed(1)}`;
+  };
   const path =
-    pts
-      .map((p, i) => {
-        const nx = pts[(i + 1) % k] ?? p;
-        const mx = (p[0] + nx[0]) / 2;
-        const my = (p[1] + nx[1]) / 2;
-        return `${i === 0 ? 'M' : ''}${mx.toFixed(1)},${my.toFixed(1)} Q${nx[0].toFixed(1)},${nx[1].toFixed(1)} `;
-      })
-      .join('') + 'Z';
+    `M${mid(0)} ` +
+    Array.from({ length: k }, (_, i) => {
+      const c = pts[(i + 1) % k] ?? [cx, cy];
+      return `Q${c[0].toFixed(1)},${c[1].toFixed(1)} ${mid(i + 1)}`;
+    }).join(' ') +
+    ' Z';
   const palm = { x: cx + range(-10, 10, rng), y: cy + range(-8, 4, rng) };
   return {
     prompt: 'Bury the treasure.',

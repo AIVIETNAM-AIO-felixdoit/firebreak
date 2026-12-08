@@ -6,6 +6,7 @@ import { canRunAsUser, exitExpandedMode, showToast } from '@devvit/web/client';
 import {
   SCENES_PER_DAY,
   dailyTitle,
+  modeFor,
   prettyDate,
   shareText,
   tierOf,
@@ -17,10 +18,44 @@ import {
 import { scenesFor } from './scenes';
 import { Board } from './Board';
 import { getResults, getState, sendTap, share, wearFlair } from './api';
+import { isMuted, setMuted, sfx } from './sfx';
 
 const HINT_KEY = 'cg:hint-seen';
 
-type Reveal = { heat: HeatBin[]; pct: number; others: number };
+type Reveal = { heat: HeatBin[]; pct: number; pts: number; others: number };
+
+/** Counts from 0 up to `to` after a short delay. */
+const CountUp = ({ to, delay = 450 }: { to: number; delay?: number }) => {
+  const [v, setV] = useState(0);
+  useEffect(() => {
+    let raf = 0;
+    const t0 = performance.now() + delay;
+    const step = (now: number) => {
+      const p = Math.min(1, Math.max(0, (now - t0) / 700));
+      setV(Math.round(to * (1 - Math.pow(1 - p, 3))));
+      if (p < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [to, delay]);
+  return <>{v}</>;
+};
+
+const MuteButton = () => {
+  const [muted, setM] = useState(isMuted);
+  return (
+    <button
+      className="mute"
+      aria-label={muted ? 'Turn sound on' : 'Turn sound off'}
+      onClick={() => {
+        setMuted(!muted);
+        setM(!muted);
+      }}
+    >
+      {muted ? '🔇' : '🔊'}
+    </button>
+  );
+};
 
 const Dots = ({ at, done }: { at: number; done: number }) => (
   <div className="flex gap-1.5" aria-label={`Scene ${at + 1} of ${SCENES_PER_DAY}`}>
@@ -55,6 +90,8 @@ const Play = ({
   const scene = scenes[index];
   if (!scene) return null;
   const last = index === SCENES_PER_DAY - 1;
+  const mode = modeFor(state.day, index);
+  const twist = mode.kind === 'split';
 
   const lockIn = async () => {
     if (!draft || busy) return;
@@ -65,6 +102,7 @@ const Play = ({
       next[index] = draft;
       setTaps(next);
       setReveal(r);
+      sfx.reveal(r.others > 0 ? r.pts : 60);
       if (hint) {
         setHint(false);
         try {
@@ -84,7 +122,10 @@ const Play = ({
   const next = () => {
     if (last) {
       const all = taps.filter((t): t is Tap => t !== null);
-      if (all.length === SCENES_PER_DAY) onFinish(all);
+      if (all.length === SCENES_PER_DAY) {
+        sfx.finish();
+        onFinish(all);
+      }
       return;
     }
     setIndex(index + 1);
@@ -92,18 +133,32 @@ const Play = ({
     setReveal(null);
   };
 
-  const tier = reveal ? tierOf(reveal.pct, reveal.others) : null;
+  const tier = reveal ? tierOf(reveal.pts, reveal.others) : null;
+  const pickDraft = (t: Tap) => {
+    sfx.tap();
+    setDraft(t);
+  };
 
   return (
     <div className="screen">
       <header className="topbar">
         <span className="brand">Common Ground <b>#{state.dayNumber}</b></span>
-        <Dots at={index} done={taps.filter(Boolean).length} />
+        <div className="flex items-center gap-2">
+          <Dots at={index} done={taps.filter(Boolean).length} />
+          <MuteButton />
+        </div>
       </header>
 
-      <div className="prompt" key={scene.id}>
+      <div className={`prompt ${twist ? 'prompt--twist' : ''}`} key={scene.id}>
+        {twist ? <span className="twist-badge">Twist round</span> : null}
         <h2>{scene.prompt}</h2>
-        <p>{reveal ? 'Here’s where everyone tapped.' : 'Tap where you think everyone else will.'}</p>
+        <p>
+          {reveal
+            ? 'Here’s where everyone tapped.'
+            : mode.kind === 'split'
+              ? <>Don’t follow the crowd. Find a spot only <b>{mode.words}</b> players pick.</>
+              : 'Tap where you think everyone else will.'}
+        </p>
       </div>
 
       <div className="stage">
@@ -112,7 +167,7 @@ const Play = ({
           scene={scene}
           tap={reveal ? taps[index] ?? null : draft}
           heat={reveal ? reveal.heat : null}
-          {...(reveal ? {} : { onTap: setDraft })}
+          {...(reveal ? {} : { onTap: pickDraft })}
         />
         {hint && !draft ? (
           <div className="hint">
@@ -127,10 +182,23 @@ const Play = ({
             <div className="verdict">
               <span className="chip">{tier.emoji} {tier.label}</span>
               <span>
-                {reveal.others === 0
-                  ? 'You’re first today. Your tap is the target now.'
-                  : <>You stood with <b>{reveal.pct}%</b> of {reveal.others} {reveal.others === 1 ? 'player' : 'players'}.</>}
+                {reveal.others === 0 ? (
+                  'You’re first today. Your tap is the target now.'
+                ) : mode.kind === 'split' ? (
+                  <>
+                    Aim {mode.target}% · got <b><CountUp to={reveal.pct} />%</b> of {reveal.others}
+                  </>
+                ) : (
+                  <>
+                    <b><CountUp to={reveal.pct} />%</b> of {reveal.others} {reveal.others === 1 ? 'player' : 'players'} stood with you
+                  </>
+                )}
               </span>
+              {reveal.others > 0 ? (
+                <span className="pts">
+                  +<CountUp to={reveal.pts} delay={900} />
+                </span>
+              ) : null}
             </div>
             <button className="btn btn--primary" onClick={next}>
               {last ? 'See my result' : 'Next scene →'}
@@ -181,7 +249,7 @@ const Results = ({ state, taps }: { state: StateResponse; taps: Tap[] }) => {
     setBusy('share');
     try {
       const allowed = await canRunAsUser(e.nativeEvent).catch(() => true);
-      const r = allowed ? await share() : { ok: false, message: shareText(state.day, res.scenes, res.score, res.streak.streak) };
+      const r = allowed ? await share() : { ok: false, message: shareText(state.day, res.scenes, res.streak.streak) };
       if (r.ok) {
         setShared(true);
         showToast(r.message);
@@ -216,20 +284,25 @@ const Results = ({ state, taps }: { state: StateResponse; taps: Tap[] }) => {
 
       <section className="card result">
         <p className="eyebrow">Today you were a</p>
-        <h1 className="title">{dailyTitle(res.score)}</h1>
-        <p className="score">
-          <b>{res.score}%</b> of the crowd stood with you
-        </p>
+        <h1 className="title">{dailyTitle(res.score, res.scored)}</h1>
+        {res.scored === 0 ? (
+          <p className="score">You played first. Your taps are today’s target for everyone else.</p>
+        ) : (
+          <p className="score">
+            <b><CountUp to={res.score} delay={200} /></b>/100 crowd sense
+          </p>
+        )}
         <div className="thumbs">
           {res.scenes.map((s, i) => {
             const sc = scenes[i];
             if (!sc) return null;
-            const t = tierOf(s.pct, s.others);
+            const t = tierOf(s.pts, s.others);
             return (
               <figure key={sc.id} className="thumb">
                 <Board uid={`r-${i}`} scene={sc} tap={s.tap} heat={s.heat} small />
                 <figcaption>
-                  {t.emoji} {s.pct}%
+                  {t.emoji} {s.others === 0 ? 'first' : s.pts}
+                  {modeFor(state.day, i).kind === 'split' ? <span className="twist-mini">twist</span> : null}
                 </figcaption>
               </figure>
             );
@@ -260,7 +333,7 @@ const Results = ({ state, taps }: { state: StateResponse; taps: Tap[] }) => {
             {res.leaders.map((l, i) => (
               <li key={l.name} className={l.name === state.username ? 'me' : ''}>
                 <span>{i + 1}. u/{l.name}</span>
-                <b>{l.score}%</b>
+                <b>{l.score}</b>
               </li>
             ))}
           </ol>

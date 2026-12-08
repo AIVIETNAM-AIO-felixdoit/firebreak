@@ -7,6 +7,9 @@ import {
   dailyTitle,
   dayNumber,
   isDayKey,
+  modeFor,
+  pointsFor,
+  prevDay,
   shareText,
   todayKey,
   type FlairResponse,
@@ -26,6 +29,7 @@ import {
   readHeat,
   readStreak,
   readTaps,
+  recapOf,
   recordTap,
   scoreDay,
   setBoard,
@@ -51,13 +55,15 @@ api.get('/state', async (c) => {
   const today = todayKey();
   const user = context.userId;
   const username = context.username ?? null;
-  const [taps, playersToday, streak, shared] = await Promise.all([
+  const yDay = prevDay(day);
+  const [taps, playersToday, streak, shared, recap] = await Promise.all([
     user ? readTaps(day, user) : Promise.resolve(Array(SCENES_PER_DAY).fill(null)),
     playersOn(day),
     user
       ? readStreak(user, today)
       : Promise.resolve({ streak: 0, best: 0, played: 0 }),
     user ? hasShared(day, user) : Promise.resolve(false),
+    recapOf(yDay).catch(() => null),
   ]);
   return c.json<StateResponse>({
     day,
@@ -69,6 +75,7 @@ api.get('/state', async (c) => {
     playersToday,
     streak: { streak: streak.streak, best: streak.best, played: streak.played },
     shared,
+    yesterday: recap ? { day: yDay, ...recap } : null,
   });
 });
 
@@ -104,7 +111,8 @@ api.post('/tap', async (c) => {
   const heat = await readHeat(day, scene);
   // If the tap was stored, it is inside `heat` and must not count as a match with itself.
   const { pct, others } = crowdShare(heat, tap.x, tap.y, counted || Boolean(user));
-  return c.json<TapResponse>({ heat, pct, others });
+  const pts = pointsFor(modeFor(day, scene), pct);
+  return c.json<TapResponse>({ heat, pct, pts, others });
 });
 
 api.post('/results', async (c) => {
@@ -124,8 +132,8 @@ api.post('/results', async (c) => {
     return c.json<ErrorResponse>({ status: 'error', message: 'Not finished yet' }, 400);
   }
 
-  const { scenes, score } = await scoreDay(day, taps);
-  if (user && name) await setBoard(day, name, score);
+  const { scenes, score, scored } = await scoreDay(day, taps);
+  if (user && name && scored > 0) await setBoard(day, name, score);
   const [board, players, streak, shared] = await Promise.all([
     readBoard(day, user ? name : null),
     playersOn(day),
@@ -135,6 +143,7 @@ api.post('/results', async (c) => {
   return c.json<ResultsResponse>({
     scenes,
     score,
+    scored,
     players,
     rank: board.rank,
     leaders: board.leaders,
@@ -155,9 +164,9 @@ api.post('/share', async (c) => {
   if (await hasShared(day, user)) {
     return c.json<ShareResponse>({ ok: false, message: 'You already shared today’s result.' });
   }
-  const { scenes, score } = await scoreDay(day, taps);
+  const { scenes } = await scoreDay(day, taps);
   const streak = await readStreak(user, todayKey());
-  const text = shareText(day, scenes, score, streak.streak);
+  const text = shareText(day, scenes, streak.streak);
   try {
     const pinId = await ensurePin(postId, dayNumber(day));
     await reddit.submitComment({ id: pinId, text, runAs: 'USER' });
@@ -179,12 +188,11 @@ api.post('/flair', async (c) => {
   const day = postDay();
   const taps = fullTaps(await readTaps(day, user));
   if (!taps) return c.json<FlairResponse>({ ok: false, message: 'Finish today first.' });
-  const { score } = await scoreDay(day, taps);
+  const { score, scored } = await scoreDay(day, taps);
   const streak = await readStreak(user, todayKey());
+  const title = dailyTitle(score, scored);
   const text =
-    streak.streak > 1
-      ? `${dailyTitle(score)} · 🔥${streak.streak}`
-      : `${dailyTitle(score)} · #${dayNumber(day)}`;
+    streak.streak > 1 ? `${title} · 🔥${streak.streak}` : `${title} · #${dayNumber(day)}`;
   try {
     await reddit.setUserFlair({
       subredditName: sub,

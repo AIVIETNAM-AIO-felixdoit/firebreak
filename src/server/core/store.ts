@@ -4,6 +4,9 @@ import {
   SCENES_PER_DAY,
   binOf,
   crowdShare,
+  dayScore,
+  modeFor,
+  pointsFor,
   prevDay,
   type HeatBin,
   type StreakInfo,
@@ -19,6 +22,7 @@ const k = {
   streak: (user: string) => `cg:streak:${user}`,
   pin: (postId: string) => `cg:pin:${postId}`,
   posted: (day: string) => `cg:posted:${day}`,
+  postOf: (day: string) => `cg:post:${day}`,
 };
 export const keys = k;
 
@@ -124,24 +128,22 @@ export type Scored = {
   tap: Tap;
   heat: HeatBin[];
   pct: number;
+  pts: number;
   others: number;
 };
 
 export const scoreDay = async (
   day: string,
   taps: Tap[]
-): Promise<{ scenes: Scored[]; score: number }> => {
+): Promise<{ scenes: Scored[]; score: number; scored: number }> => {
   const scenes = await Promise.all(
     taps.map(async (tap, s) => {
       const heat = await readHeat(day, s);
       const { pct, others } = crowdShare(heat, tap.x, tap.y, true);
-      return { tap, heat, pct, others };
+      return { tap, heat, pct, pts: pointsFor(modeFor(day, s), pct), others };
     })
   );
-  const score = Math.round(
-    scenes.reduce((a, r) => a + r.pct, 0) / Math.max(1, scenes.length)
-  );
-  return { scenes, score };
+  return { scenes, ...dayScore(scenes) };
 };
 
 export const setBoard = async (
@@ -188,4 +190,34 @@ export const setPin = async (postId: string, commentId: string) =>
 export const claimPosted = async (day: string): Promise<boolean> => {
   const ok = await redis.set(k.posted(day), '1', { nx: true });
   return Boolean(ok);
+};
+
+export const setPostOf = async (day: string, postId: string) =>
+  redis.set(k.postOf(day), postId);
+
+export const getPostOf = async (day: string): Promise<string | undefined> =>
+  redis.get(k.postOf(day));
+
+/** The scene the crowd agreed on most, by the share of taps in its busiest spot. */
+export const recapOf = async (
+  day: string
+): Promise<{ scene: number; heat: HeatBin[]; peakShare: number; players: number } | null> => {
+  const players = await playersOn(day);
+  if (players < 2) return null;
+  let best: { scene: number; heat: HeatBin[]; peakShare: number } | null = null;
+  for (let s = 0; s < SCENES_PER_DAY; s++) {
+    if (modeFor(day, s).kind !== 'crowd') continue;
+    const heat = await readHeat(day, s);
+    let total = 0;
+    let peak = 0;
+    for (const [bx, by] of heat) {
+      // Taps that landed near this bin's centre.
+      const { pct } = crowdShare(heat, ((bx + 0.5) * 100) / GRID, ((by + 0.5) * 100) / GRID, false);
+      peak = Math.max(peak, pct);
+    }
+    for (const [, , c] of heat) total += c;
+    if (total < 2) continue;
+    if (!best || peak > best.peakShare) best = { scene: s, heat, peakShare: peak };
+  }
+  return best ? { ...best, players } : null;
 };

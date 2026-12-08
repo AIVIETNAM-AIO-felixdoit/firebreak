@@ -8,6 +8,22 @@ import { scenesFor } from './scenes';
 import { Board } from './Board';
 import { getState } from './api';
 
+const Recap = ({ state }: { state: StateResponse }) => {
+  const y = state.yesterday;
+  const scene = useMemo(() => (y ? scenesFor(y.day)[y.scene] : undefined), [y]);
+  if (!y || !scene) return null;
+  return (
+    <div className="recap">
+      <div className="recap-board">
+        <Board uid="recap" scene={scene} tap={null} heat={y.heat} small />
+      </div>
+      <p>
+        <b>Yesterday</b>: {y.players} players. On “{scene.prompt.replace(/\.$/, '')}”, <b>{y.peakShare}%</b> landed on one spot.
+      </p>
+    </div>
+  );
+};
+
 export const Splash = () => {
   const [state, setState] = useState<StateResponse | null>(null);
   useEffect(() => {
@@ -38,6 +54,9 @@ export const Splash = () => {
         >
           {finished ? 'See today’s crowd map' : done > 0 ? `Continue (${done}/${SCENES_PER_DAY})` : 'Play today'}
         </button>
+        {state?.yesterday ? (
+          <Recap state={state} />
+        ) : null}
         <p className="muted small">
           {state
             ? [
