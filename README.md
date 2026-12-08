@@ -10,7 +10,7 @@
 ![Devvit Web](https://img.shields.io/badge/Devvit%20Web-React%2019%20%2B%20Hono-1b1512)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue)](LICENSE)
 
-- 🔥 **[Demo post: Firebreak #8](https://www.reddit.com/r/CrowdTapDaily/s/g7HaoonA8F)**: plays inside the post on Reddit
+- 🔥 **[Demo post: Firebreak #8](https://www.reddit.com/r/CrowdTapDaily/comments/1yg70uz/firebreak_8_tue_dec_8_a_fire_is_coming_save_the/)**: plays inside the post on Reddit
 - 🌲 **[r/CrowdTapDaily](https://www.reddit.com/r/CrowdTapDaily)**: a new fire is posted every day at 00:00 UTC
 - 🧩 **[App listing](https://developers.reddit.com/apps/crowdtap-daily)**: the Devvit app (its slug is still `crowdtap-daily` from my first idea)
 - 🎬 **[Demo video](https://youtu.be/PTvIyGUpudk)**: under one minute
